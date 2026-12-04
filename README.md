@@ -1,131 +1,98 @@
-# Three-VSC Microgrid with Droop-Based Power Control
+# Three-VSC Islanded Microgrid with P–f / Q–V Droop Control
 
-MATLAB/Simulink implementation of a **three-VSC microgrid using decentralized P–f and Q–V droop control**, with synchronous `dq0` transformation, cascaded voltage/current PI control, filtered power measurement, and three parallel converter branches.
+MATLAB/Simulink (Simscape Electrical) model of an **islanded AC microgrid with three parallel voltage-source converters** under decentralized P–f and Q–V droop control. Each VSC is a switched 10-kHz bridge with cascaded dq voltage/current PI control. The project covers:
 
-## Project Overview
+1. **Single-inverter V/f control:** cascaded voltage and current loops and their gain design.
+2. **Droop-based power sharing:** three VSCs responding to a 6.3 kW + 1 kVAr load step.
+3. **Droop-gain stability study:** a scripted sweep of m<sub>p</sub> and n<sub>q</sub> to find where the microgrid becomes unstable.
 
-The model contains:
+**Project page:** https://bg0710.github.io/projects/three-vsc.html
 
-- Three parallel voltage-source converters: **VSC 1, VSC 2 and VSC 3**
-- Common three-phase AC bus/network
-- Decentralized **P–f** and **Q–V** droop control
-- `abc → dq0` synchronous-frame transformations
-- Outer voltage control loop
-- Inner current control loop
-- dq-axis decoupling/feed-forward terms
-- Active/reactive power calculation and low-pass filtering
-- 700 V DC-link reference
-- 50 Hz fundamental reference
-- 10 kHz switching/control frequency
+![Frequency and active power during the load step](figures/08_frequency_active_power.png)
 
-## Repository Structure
+## Key results
+
+| Result | Value |
+|---|---|
+| Single inverter, 10-kW load | ≈ 311 V peak (220 V RMS), ≈ 21 A peak, 50 Hz, balanced |
+| Active-power sharing (m<sub>p</sub> = 6×10⁻⁵) | equal: ≈ 6 kW → ≈ 8 kW per VSC when the 6.3-kW load connects at 0.2 s |
+| Steady frequency after the step | ≈ 49.94 Hz, matching m<sub>p</sub>·P = 6×10⁻⁵ × 6 kW → 0.057 Hz droop |
+| Reactive-power sharing | unequal during the step: the VSC nearest the switched load carries ≈ 1.15 kVAr vs 0.5–0.7 kVAr |
+| Droop-gain sweep | well damped for m<sub>p</sub> = 5–7×10⁻⁵ (n<sub>q</sub> = 3–5×10⁻³); unstable from m<sub>p</sub> ≈ 9×10⁻⁵ (n<sub>q</sub> = 7×10⁻³) |
+
+## Repository structure
 
 ```text
 Three-VSC-Microgrid-Droop-Control/
-│
-├── README.md
-├── .gitignore
-│
 ├── model/
-│   └── Three_VSC_Microgrid_Droop_Control.slx
-│
-├── docs/
-│   ├── Three_VSC_Microgrid_Droop_Control_Technical_Report.pdf
-│   └── Three_VSC_Microgrid_Droop_Control_Technical_Report.docx
-│
-└── figures/
-    ├── 01_microgrid_top_level.png
-    ├── 02_vsc_control_structure.png
-    ├── 03_current_controller.png
-    ├── 04_voltage_controller.png
-    ├── 05_abc_dq0_transformation.png
-    └── 06_droop_controller.png
+│   ├── mgdc_exp3.slx              three-VSC microgrid (Simscape Electrical, R2025a)
+│   └── run_droop_gain_sweep.m     runs the model for a series of droop gains and plots f, P, V, Q
+├── figures/                       model diagrams (01–06) and results (07–12)
+└── docs/
+    ├── MODEL_NOTES.md             every parameter, load and logged signal in the model
+    └── Three_VSC_Microgrid_Droop_Control_Technical_Report.pdf
 ```
 
-## Control Strategy
+## How to run
 
-The primary droop relationships are:
+1. Open MATLAB **R2025a** or newer with Simulink and Simscape Electrical, and set `model/` as the current folder.
+2. Run `run_droop_gain_sweep.m`.
+   - The defaults reproduce the 10-run sweep (m<sub>p</sub> from 3×10⁻⁵, n<sub>q</sub> from 10⁻³, increasing by 10⁻⁵ and 10⁻³ each run).
+   - Set `N = 1`, `mp0 = 6e-5`, `nq0 = 4e-3` for the base-case plots (figures 08 and 09).
+3. To run `mgdc_exp3.slx` directly, first define the droop gains in the workspace, for example `mp = 6e-5; nq = 4e-3;`. They are not set inside the model. All other parameters and controller gains are computed in the model's InitFcn.
 
-```text
-ωᵢ = ωₙ − mₚ Pᵢ
+The breaker connects the extra 6.3 kW + 1 kVAr load at **0.2 s** and disconnects it at **0.6 s**. The simulation runs for 1.5 s.
 
-Vᵢ = Vₙ − nₚ Qᵢ
-```
-
-The dq-frame power calculation is:
-
-```text
-P = (3/2)(v_d i_d + v_q i_q)
-
-Q = (3/2)(v_q i_d − v_d i_q)
-```
-
-The power signals are filtered before entering the droop gains. The resulting voltage/frequency references are passed to the cascaded voltage and current controllers.
-
-## Main Model Parameters
+## System parameters
 
 | Parameter | Value |
 |---|---:|
+| DC link, `Vdc` | 700 V |
 | Switching frequency, `fsw` | 10 kHz |
-| Fundamental frequency, `fref` | 50 Hz |
-| d-axis voltage reference, `Vodref` | 220√2 V |
-| q-axis voltage reference, `Voqref` | 0 V |
-| DC-link reference, `Vdc` | 700 V |
-| Filter inductance, `Lf` | 3.5 mH |
-| Filter resistance, `Rf` | 0.1 Ω |
-| Filter capacitance, `Cf` | 50 μF |
-| Interface inductance, `Lc` | 0.35 mH |
-| Interface resistance, `Rc` | 0.05 Ω |
-| Active-power droop coefficient, `mp` | 5×10⁻⁵ |
-| Reactive-power droop coefficient, `np` | 3×10⁻³ |
+| Solver | discrete, 1 µs |
+| Voltage reference, `Vodref` / `Voqref` | 220√2 V / 0 V |
+| Frequency reference, `fref` | 50 Hz |
+| Filter, `Lf`, `Rf`, `Cf` | 3.5 mH, 0.1 Ω, 50 µF |
+| Coupling inductor, `Lc`, `Rc` | 0.35 mH, 0.05 Ω |
+| Lines (×2) | 0.15 Ω, X = 0.11 Ω |
+| Local loads (380 V, Y-grounded) | 5.8 kW + 0.2 kVAr, 5.8 kW + 0.2 kVAr, 6.3 kW + 1 kVAr |
+| Switched load | 6.3 kW + 1 kVAr (0.2–0.6 s) |
+| Droop power filter | 4π/(s + 4π) |
+| Base-case droop gains, `mp`, `nq` | 6×10⁻⁵ rad/(s·W), 4×10⁻³ V/var |
 
-## How to Open
+## Control design
 
-1. Open MATLAB/Simulink.
-2. Open `model/Three_VSC_Microgrid_Droop_Control.slx`.
-3. Run the model initialization section contained in the model's initialization configuration.
-4. Verify the model parameters and solver settings for your MATLAB release.
-5. Run the simulation.
-6. Observe `P1–P3`, `Q1–Q3`, voltage/current signals and the frequency/voltage references.
+**Droop laws** (powers computed in the dq frame, then low-pass filtered):
 
-> The `.slx` file was supplied as the project model. Exact solver compatibility can depend on the MATLAB/Simulink release used to open it.
+```text
+P = 3/2 (v_od i_od + v_oq i_oq)        Q = 3/2 (v_oq i_od − v_od i_oq)
+ω_i = ω_0 − m_p P_i                    V_i = V_0 − n_q Q_i
+```
 
-## What This Project Demonstrates
+**Current loop:** τ<sub>c</sub> = 4/(2π f<sub>sw</sub>) = 63.7 µs, ω<sub>ci</sub> = 15.7 krad/s. Pole–zero cancellation gives K<sub>pc</sub> = L<sub>f</sub> ω<sub>ci</sub> = 55.0 and K<sub>ic</sub> = R<sub>f</sub> ω<sub>ci</sub> = 1571.
 
-This project demonstrates:
+**Voltage loop:** 50° phase margin. ω<sub>cv</sub> = ω<sub>ci</sub>(1 − sin 50°)/(1 + sin 50°) = 2.08 krad/s and ω<sub>gc</sub> = √(ω<sub>cv</sub> ω<sub>ci</sub>) = 5.72 krad/s, giving K<sub>pv</sub> = C<sub>f</sub> ω<sub>gc</sub> = 0.286 and K<sub>iv</sub> = K<sub>pv</sub> ω<sub>cv</sub> = 595.
 
-- Converter-interfaced microgrids
-- Droop-based decentralized power sharing
-- Grid-forming-style P–f / Q–V control concepts
-- Synchronous reference-frame control
-- Cascaded voltage and current loops
-- PI controller design
-- dq-axis decoupling
-- VSC modulation
-- Active/reactive power computation
-- MATLAB/Simulink system modelling
+Both loops include ωL<sub>f</sub> / ωC<sub>f</sub> cross-coupling and feed-forward terms, and the modulation signals are scaled by 2/V<sub>dc</sub>.
 
-## Technical Report
+## Results
 
-The complete technical report is available in [`docs/`](docs/).
+| | |
+|---|---|
+| ![](figures/08_frequency_active_power.png) | ![](figures/09_voltage_reactive_power.png) |
+| Frequency and active power, m<sub>p</sub> = 6×10⁻⁵ | Voltage and reactive power, n<sub>q</sub> = 4×10⁻³ |
+| ![](figures/10_gain_sweep_mp3e-5.png) | ![](figures/11_gain_sweep_mp9e-5_unstable.png) |
+| m<sub>p</sub> = 3×10⁻⁵: bounded | m<sub>p</sub> = 9×10⁻⁵: sustained oscillation |
 
-## Figures
+In the sweep, m<sub>p</sub> and n<sub>q</sub> are raised together, so the results show their combined effect rather than the effect of each gain separately.
 
-The `figures/` directory contains the major model and subsystem diagrams used in the report.
+## Future extensions
 
-## Future Extensions
-
-- Add load-step and breaker-event waveform results
-- Quantify P/Q sharing error among VSCs
-- Compare different droop coefficients
-- Add secondary voltage/frequency restoration
-- Test unequal converter ratings
-- Perform THD and harmonic analysis
-- Evaluate controller sensitivity to filter and grid parameters
+- Vary m<sub>p</sub> and n<sub>q</sub> independently
+- Small-signal eigenvalue analysis to explain the stability limit
+- Virtual impedance or secondary control for better reactive-power sharing
+- Unequal converter ratings, THD analysis
 
 ## Author
 
-**Bhargab Gogoi**  
-M.Tech – Smart Grid  
-Electrical Engineering
-
+**Bhargab Gogoi** · M.Tech (Smart Electric Grid), NIT Warangal · gogoibhargab77@gmail.com
