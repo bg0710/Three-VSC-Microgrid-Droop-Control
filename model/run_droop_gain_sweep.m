@@ -1,9 +1,9 @@
 % run_droop_gain_sweep.m
 % Runs mgdc_exp3.slx for a series of droop gains and plots f, P, V, Q of the
-% three VSCs for each run.  Bhargab Gogoi, MGDC Lab Experiment 3, NIT Warangal.
+% three VSCs for each run.  Bhargab Gogoi, NIT Warangal.
 %
 % Set N = 1 with mp0 = 6e-5, nq0 = 4e-3 to reproduce the base-case plots
-% (figures 08 and 09).  The defaults reproduce the 10-run study of the report.
+% (figures 08 and 09).  The defaults run the full 10-step droop-gain study.
 
 clc; clear;
 
