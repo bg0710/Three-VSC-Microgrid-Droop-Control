@@ -1,0 +1,320 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=2.3cm]{geometry}
+\usepackage{lmodern}
+\usepackage[T1]{fontenc}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{siunitx}
+\usepackage{array}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage[hidelinks]{hyperref}
+\usepackage{xcolor}
+\graphicspath{{fig/}}
+\captionsetup{font=small,labelfont=bf}
+\setlength{\parskip}{4pt}
+\setlength{\parindent}{0pt}
+
+\title{\textbf{Three-VSC Islanded Microgrid:\\Droop and Distributed Secondary Control}\\[4pt]
+\large Technical Report}
+\author{Bhargab Gogoi\\
+\small M.Tech (Smart Electric Grid), Department of Electrical Engineering\\
+\small National Institute of Technology Warangal\\
+\small \href{mailto:gogoibhargab77@gmail.com}{gogoibhargab77@gmail.com} \quad
+\href{https://github.com/bg0710/Three-VSC-Microgrid-Droop-Control}{github.com/bg0710/Three-VSC-Microgrid-Droop-Control}}
+\date{December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent This report documents a MATLAB/Simulink (Simscape Electrical) model of an islanded AC microgrid formed by three parallel, switched voltage-source converters (VSCs). The work is built up in four stages. First, a single VSC with cascaded $dq$ voltage and current PI control is designed by pole--zero cancellation and phase-margin shaping. Second, three such VSCs are paralleled under P--$f$ and Q--$V$ droop control and tested with a \SI{6.3}{kW} + \SI{1}{kVAr} load step; active power is shared equally and the steady frequency offset matches $m_pP$, while reactive sharing depends on line impedance. Third, a scripted ten-run sweep of the droop gains shows the system to be well damped for $m_p = 5$--$7\times10^{-5}$ and unstable from $m_p \approx 9\times10^{-5}$. Fourth, a consensus-based distributed secondary controller, with no central controller, restores the frequency to \SI{50.000}{Hz} and the average voltage to the \SI{311.13}{V} reference while sharing both active and reactive power equally (about \SI{8.05}{kW} and \SI{850}{VAr} per inverter under load). The report also describes why a first version of the secondary controller failed to restore frequency and voltage, and how separating the speeds of the estimator, sharing and restoration loops gave fast reactive-power sharing.
+\end{abstract}
+
+\noindent\textbf{Keywords:} islanded microgrid, voltage-source converter, droop control, $dq$ control, power sharing, secondary control, distributed consensus control, MATLAB/Simulink.
+
+% ------------------------------------------------------------------
+\section{Introduction}
+An islanded AC microgrid has no stiff grid to fix its voltage and frequency. The converter-interfaced sources must therefore form the voltage themselves and, at the same time, share the load among themselves. Primary droop control does this without communication: each inverter lowers its frequency in proportion to its active power and its voltage in proportion to its reactive power \cite{pogaku,guerrero}. Droop has two well-known side effects. The frequency and voltage settle below their nominal values, and reactive-power sharing is inaccurate when the line impedances differ. A secondary control layer is used to remove these offsets \cite{guerrero}. A centralised secondary controller needs a communication link from every unit to one central controller, which becomes a single point of failure. Distributed (consensus-based) secondary control avoids this: each unit has its own secondary controller and exchanges information only with its neighbours \cite{bidram,shafiee,simpson}.
+
+This report develops such a microgrid in four stages:
+\begin{enumerate}
+\item cascaded $dq$ voltage and current control of a single VSC (Section~\ref{sec:inner});
+\item P--$f$ / Q--$V$ droop control of three parallel VSCs under a load step (Section~\ref{sec:droop});
+\item a droop-gain stability study (Section~\ref{sec:gains});
+\item distributed secondary control for frequency and voltage restoration with accurate active and reactive power sharing (Section~\ref{sec:secondary}).
+\end{enumerate}
+
+% ------------------------------------------------------------------
+\section{System Description}\label{sec:system}
+The microgrid (Fig.~\ref{fig:top}) consists of three identical VSCs connected through two RL lines. Each VSC is a two-level IGBT bridge switched at \SI{10}{kHz} from a \SI{700}{V} DC source, followed by an LC filter and a coupling inductor. Each converter has a local load, and an additional load at the bus of VSC~3 is switched in and out through a three-phase breaker. Switching models are used throughout (not averaged models), solved with a discrete fixed step of \SIrange{1}{2}{\micro s}. The parameters are listed in Table~\ref{tab:params}.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\textwidth]{top_level.png}
+\caption{Top-level Simulink model of the three-VSC microgrid with primary droop control.}
+\label{fig:top}
+\end{figure}
+
+\begin{table}[ht]
+\centering
+\caption{System parameters.}
+\label{tab:params}
+\small
+\begin{tabular}{@{}lll@{}}
+\toprule
+Group & Parameter & Value \\
+\midrule
+Source and switching & $V_{dc}$, $f_{sw}$ & \SI{700}{V}, \SI{10}{kHz} \\
+References & $V_{od}^*$, $V_{oq}^*$, $f_0$ & $220\sqrt{2} = \SI{311.13}{V}$, \SI{0}{V}, \SI{50}{Hz} \\
+LC filter & $L_f$, $R_f$, $C_f$ & \SI{3.5}{mH}, \SI{0.1}{\ohm}, \SI{50}{\micro F} \\
+Coupling inductor & $L_c$, $R_c$ & \SI{0.35}{mH}, \SI{0.05}{\ohm} \\
+Lines (two) & $R$, $X$ & \SI{0.15}{\ohm}, \SI{0.11}{\ohm} \\
+Local loads (\SI{380}{V}, Y-grounded) & $P + jQ$ & \SI{5.8}{kW}+\SI{0.2}{kVAr}; \SI{5.8}{kW}+\SI{0.2}{kVAr}; \SI{6.3}{kW}+\SI{1}{kVAr} \\
+Switched load (bus of VSC~3) & $P + jQ$ & \SI{6.3}{kW} + \SI{1}{kVAr} \\
+Power filter & $\omega_c/(s+\omega_c)$ & $\omega_c = 4\pi$ rad/s (\SI{2}{Hz}) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% ------------------------------------------------------------------
+\section{Stage 1: Inner Voltage and Current Control}\label{sec:inner}
+Each VSC regulates its filter-capacitor voltage in a synchronous $dq$ frame whose angle is the integral of the droop frequency $\omega$ (Fig.~\ref{fig:vsc}). The outer PI voltage loop produces inductor-current references, and the inner PI current loop produces the modulation signals, scaled by $2/V_{dc}$. Both loops include the cross-coupling terms $\omega L_f$ and $\omega C_f$ and output-current/voltage feed-forward, so the $d$ and $q$ axes can be tuned separately (Fig.~\ref{fig:loops}):
+\begin{align}
+i_{ld}^* &= \mathrm{PI}_v(v_{od}^* - v_{od}) - \omega C_f v_{oq} + i_{od}, &
+i_{lq}^* &= \mathrm{PI}_v(v_{oq}^* - v_{oq}) + \omega C_f v_{od} + i_{oq},\\
+v_{id}^* &= \mathrm{PI}_c(i_{ld}^* - i_{ld}) - \omega L_f i_{lq} + v_{od}, &
+v_{iq}^* &= \mathrm{PI}_c(i_{lq}^* - i_{lq}) + \omega L_f i_{ld} + v_{oq}.
+\end{align}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.95\textwidth]{vsc.png}
+\caption{VSC subsystem: IGBT bridge, LC filter and coupling inductor (bottom); $abc\to dq0$ transformation, voltage control and current control (top).}
+\label{fig:vsc}
+\end{figure}
+
+\begin{figure}[ht]
+\centering
+\begin{subfigure}{0.49\textwidth}\centering\includegraphics[width=\linewidth]{voltage_ctrl.png}\caption{Voltage controller}\end{subfigure}\hfill
+\begin{subfigure}{0.49\textwidth}\centering\includegraphics[width=\linewidth]{current_ctrl.png}\caption{Current controller}\end{subfigure}
+\caption{Cascaded $dq$ controllers with decoupling and feed-forward terms.}
+\label{fig:loops}
+\end{figure}
+
+\subsection{Gain design}
+\textbf{Current loop.} The closed-loop time constant is set to four switching periods divided by $2\pi$:
+\begin{equation}
+\tau_c = \frac{4}{2\pi f_{sw}} = \SI{63.7}{\micro s}, \qquad \omega_{ci} = \frac{1}{\tau_c} = \SI{15.7}{krad/s}.
+\end{equation}
+Cancelling the pole of the $R_f$--$L_f$ plant with the PI zero gives a first-order closed loop with
+\begin{equation}
+K_{pc} = L_f\,\omega_{ci} = 54.98, \qquad K_{ic} = R_f\,\omega_{ci} = 1570.8.
+\end{equation}
+
+\textbf{Voltage loop.} The plant seen by the voltage loop is the capacitor $C_f$ in series with the closed current loop. The PI zero and crossover are placed symmetrically about $\omega_{ci}$ for a phase margin $\varphi_m = 50^\circ$:
+\begin{equation}
+\omega_{cv} = \omega_{ci}\frac{1-\sin\varphi_m}{1+\sin\varphi_m} = \SI{2.08}{krad/s},\quad
+\omega_{gc} = \sqrt{\omega_{cv}\,\omega_{ci}} = \SI{5.72}{krad/s},
+\end{equation}
+\begin{equation}
+K_{pv} = C_f\,\omega_{gc} = 0.286, \qquad K_{iv} = K_{pv}\,\omega_{cv} = 594.8.
+\end{equation}
+
+\subsection{Single-inverter result}
+With one VSC feeding a \SI{10}{kW} load, the output voltage settles at about \SI{311}{V} peak (the \SI{220}{V} RMS reference) and the current is balanced at about \SI{21}{A} peak, \SI{50}{Hz} (Fig.~\ref{fig:exp1}). This tuned VSC is the building block used three times in the microgrid.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.85\textwidth]{exp1_vi.png}
+\caption{Single VSC on a \SI{10}{kW} load: three-phase output voltage and current.}
+\label{fig:exp1}
+\end{figure}
+
+% ------------------------------------------------------------------
+\section{Stage 2: P--$f$ and Q--$V$ Droop Control}\label{sec:droop}
+Each VSC computes its instantaneous active and reactive power in the $dq$ frame, filters them, and sets its own frequency and voltage references (Fig.~\ref{fig:droop}):
+\begin{align}
+p &= \tfrac{3}{2}(v_{od}i_{od} + v_{oq}i_{oq}), & q &= \tfrac{3}{2}(v_{oq}i_{od} - v_{od}i_{oq}),\\
+P &= \frac{\omega_c}{s+\omega_c}\,p, & Q &= \frac{\omega_c}{s+\omega_c}\,q,\\
+\omega_i &= \omega_{ni} - m_{p}P_i, & V_i &= V_{ni} - n_{q}Q_i. \label{eq:droop}
+\end{align}
+With primary control alone, $\omega_{ni} = \omega_0$ and $V_{ni} = V_{od}^*$. In steady state all units run at the same frequency, so units with equal $m_p$ must carry equal active power, without any communication.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.75\textwidth]{droop.png}
+\caption{Droop subsystem of VSC~1: $dq$ power calculation, $4\pi/(s+4\pi)$ filter and droop gains.}
+\label{fig:droop}
+\end{figure}
+
+\subsection{Load-step response}
+With $m_p = 6\times10^{-5}$ rad/(s$\cdot$W) and $n_q = 4\times10^{-3}$ V/var, the \SI{6.3}{kW} + \SI{1}{kVAr} load is connected at \SI{0.2}{s} and removed at \SI{0.6}{s} (Fig.~\ref{fig:loadstep}).
+\begin{itemize}
+\item \textbf{Active power is shared equally.} All three VSCs rise together to about \SI{8}{kW} during the step and settle near \SI{6}{kW} each afterwards, one third of the \SI{17.9}{kW} base load.
+\item \textbf{Frequency follows the droop line.} After the step the frequency settles at about \SI{49.94}{Hz}. From \eqref{eq:droop}, $m_pP = 6\times10^{-5}\times 6000 = \SI{0.36}{rad/s}$, i.e.\ \SI{0.057}{Hz} below \SI{50}{Hz}, which matches the simulation.
+\item \textbf{Reactive power is not shared equally.} During the step VSC~3, electrically closest to the switched load, supplies about \SI{1.15}{kVAr} against \SIrange{0.5}{0.7}{kVAr} for the others, and its voltage sags most (about \SI{306.5}{V}). Frequency is common to the whole network but voltage is not, so Q--$V$ sharing depends on line impedance.
+\end{itemize}
+
+\begin{figure}[ht]
+\centering
+\begin{subfigure}{0.49\textwidth}\centering\includegraphics[width=\linewidth]{f_P.png}\caption{Frequency and active power}\end{subfigure}\hfill
+\begin{subfigure}{0.49\textwidth}\centering\includegraphics[width=\linewidth]{V_Q.png}\caption{Voltage and reactive power}\end{subfigure}
+\caption{Primary droop control: response to the load step (\SIrange{0.2}{0.6}{s}).}
+\label{fig:loadstep}
+\end{figure}
+
+% ------------------------------------------------------------------
+\section{Stage 3: Droop-Gain Stability Study}\label{sec:gains}
+A MATLAB script runs the model ten times, raising $m_p$ from $3\times10^{-5}$ in steps of $10^{-5}$ and $n_q$ from $10^{-3}$ in steps of $10^{-3}$, and plots $f$, $P$, $V$ and $Q$ of each unit. Table~\ref{tab:sweep} summarises the responses and Fig.~\ref{fig:sweep} shows a stable and an unstable case.
+
+\begin{table}[ht]
+\centering
+\caption{Droop-gain sweep ($m_p$ and $n_q$ raised together).}
+\label{tab:sweep}
+\small
+\begin{tabular}{@{}cccl@{}}
+\toprule
+Run & $m_p$ (rad/s/W) & $n_q$ (V/var) & Observed response \\
+\midrule
+1--2 & $3$--$4\times10^{-5}$ & $1$--$2\times10^{-3}$ & Bounded, with transient oscillations \\
+3--5 & $5$--$7\times10^{-5}$ & $3$--$5\times10^{-3}$ & Well damped, good convergence \\
+6 & $8\times10^{-5}$ & $6\times10^{-3}$ & Bounded, higher-frequency oscillation in $V$ and $Q$ \\
+7--10 & $9\times10^{-5}$--$1.2\times10^{-4}$ & $7\times10^{-3}$--$10^{-2}$ & Sustained or growing oscillation: unstable \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[ht]
+\centering
+\begin{subfigure}{0.49\textwidth}\centering\includegraphics[width=\linewidth]{sweep_mp3e-5.png}\caption{$m_p = 3\times10^{-5}$: bounded}\end{subfigure}\hfill
+\begin{subfigure}{0.49\textwidth}\centering\includegraphics[width=\linewidth]{sweep_mp9e-5.png}\caption{$m_p = 9\times10^{-5}$: unstable}\end{subfigure}
+\caption{Frequency and active power for a low and a high droop gain.}
+\label{fig:sweep}
+\end{figure}
+
+Higher droop gains make power sharing stiffer but reduce the damping of the low-frequency power-sharing modes; between $m_p = 8\times10^{-5}$ and $9\times10^{-5}$ these modes lose their damping. Because $m_p$ and $n_q$ were raised together, the sweep shows their combined effect rather than the effect of each gain alone.
+
+% ------------------------------------------------------------------
+\section{Stage 4: Distributed Secondary Control}\label{sec:secondary}
+\subsection{Objective and structure}
+The secondary layer adjusts the set-points $\omega_{ni}$ and $V_{ni}$ in \eqref{eq:droop} so that (i) all frequencies return to $\omega_{ref} = 2\pi\cdot 50$ rad/s, (ii) $m_pP$ is equal for all units, (iii) the average voltage returns to $V_{ref} = \SI{311.13}{V}$, and (iv) $n_qQ$ is equal for all units. Each DG $i$ carries its own secondary controller and exchanges data only with its neighbours $j \in N_i$ over a communication graph with adjacency weights $a_{ij}$ and pinning gains $b_i$ \cite{bidram,shafiee}. Here the three DGs form a complete graph and all are pinned to the reference:
+\begin{equation}
+A = \begin{bmatrix}0&1&1\\1&0&1\\1&1&0\end{bmatrix}a, \qquad B = \mathrm{diag}(b, b, b).
+\end{equation}
+
+\subsection{Control laws}
+\textbf{Frequency restoration and active-power sharing:}
+\begin{equation}
+\omega_{ni} = \int \Big[\sum_{j\in N_i} a_{ij}(\omega_j - \omega_i) + b_i(\omega_{ref} - \omega_i)\Big]dt
++ k_p\!\int \sum_{j\in N_i}(m_{pj}P_j - m_{pi}P_i)\,dt, \label{eq:wsec}
+\end{equation}
+where $\omega_i$ is the \emph{measured} droop frequency of DG $i$ and the first integrator starts at $\omega_0$. Both integrands vanish in steady state only if $\omega_i = \omega_{ref}$ for every unit and $m_{p1}P_1 = m_{p2}P_2 = m_{p3}P_3$.
+
+\textbf{Average-voltage restoration and reactive-power sharing.} Equal reactive power through unequal line impedances requires different bus voltages, so every bus voltage cannot equal $V_{ref}$. Instead, the \emph{average} voltage is restored \cite{shafiee,simpson}. Each DG estimates the network-average voltage by dynamic consensus,
+\begin{equation}
+\bar V_i = v_i + \int \sum_{j\in N_i} a^v_{ij}(\bar V_j - \bar V_i)\,dt, \label{eq:vbar}
+\end{equation}
+with the integrator starting at zero, so that the sum of the estimates always equals the sum of the measured voltages and the estimates converge to their average. The voltage set-point is then
+\begin{equation}
+V_{ni} = V_{ref} + \int b^v_i (V_{ref} - \bar V_i)\,dt + k_q\!\int \sum_{j\in N_i}(n_{qj}Q_j - n_{qi}Q_i)\,dt. \label{eq:vsec}
+\end{equation}
+In steady state all $\bar V_i$ equal the average voltage, which is held at $V_{ref}$, and $n_qQ$ is equal for all units.
+
+\subsection{Implementation}
+Figures~\ref{fig:sectop}--\ref{fig:secctrl} show the Simulink implementation. The secondary blocks produce $\omega_{n1..3}$ and $V_{n1..3}$ for the three droop controllers. The measured frequencies and voltages are distributed with global Goto/From tags, which stand in for the communication network.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\textwidth]{sec_top.png}
+\caption{Microgrid with the distributed secondary layer (frequency and voltage secondary blocks in the centre).}
+\label{fig:sectop}
+\end{figure}
+
+\begin{figure}[ht]
+\centering
+\begin{subfigure}{0.49\textwidth}\centering\includegraphics[width=\linewidth]{sec_freq_dg1.png}\caption{Frequency controller of DG1}\end{subfigure}\hfill
+\begin{subfigure}{0.49\textwidth}\centering\includegraphics[width=\linewidth]{sec_volt_dg1.png}\caption{Voltage controller of DG1}\end{subfigure}\\[4pt]
+\begin{subfigure}{0.49\textwidth}\centering\includegraphics[width=0.85\linewidth]{sec_freq_layer.png}\caption{Frequency layer: measured $\omega_j$ exchanged}\end{subfigure}\hfill
+\begin{subfigure}{0.49\textwidth}\centering\includegraphics[width=0.75\linewidth]{sec_volt_layer.png}\caption{Voltage layer: $\bar V_j$ exchanged}\end{subfigure}
+\caption{Secondary controllers of DG1 and the neighbour links of the two layers.}
+\label{fig:secctrl}
+\end{figure}
+
+\subsection{Design issues found during development}
+\textbf{Restoration on estimates only.} In the first version, the frequency and voltage loops integrated $\sum a_{ij}(\hat\omega_j-\hat\omega_i) + b_i(\omega_{ref}-\hat\omega_i)$ using only internal estimates $\hat\omega_i$, $\hat V_i$ that were initialised at the references and never received a measured quantity. All terms are zero at $t=0$ and remain zero, so the estimates stay constant, and the ``restoration'' layer reduces to a constant set-point plus the power-sharing integral. The power-sharing integrals sum to zero over the three units, so the average frequency remained at $\omega_0 - m_p\bar P$: \SI{49.937}{Hz} under load, exactly the primary-droop value. Feeding the measured droop frequency into \eqref{eq:wsec} and using the dynamic average-voltage estimator \eqref{eq:vbar} fixed both problems.
+
+\textbf{Competing voltage loops.} With equal gains for estimator, restoration and Q-sharing ($a^v = 1$, $b^v = 3$, $k_q = 1$), the voltage-restoration loop, driven by estimates that were still close to each unit's own voltage, pulled every bus towards \SI{311}{V}, while the slower Q-sharing loop required the voltages to differ. Reactive power then took several seconds to equalise. Separating the loop speeds — estimator fastest ($a^v = 20$), then Q-sharing ($k_q = 5$), then restoration ($b^v = 4$) — removed the conflict.
+
+\textbf{Practical points.} The consensus integrator for frequency must start at $\omega_0$ and the sharing integrators at zero; otherwise the set-points ramp from zero or are offset by $\omega_0$. The voltage and current used by the voltage controller and the power calculation must be measured at the filter capacitor (between $C_f$ and $L_c$); measuring after $L_c$ removes the decoupling provided by $L_c$ and produces a poorly damped \SIrange{7}{8}{Hz} power oscillation between the inverters.
+
+\subsection{Results}
+The final gains are $m_p = 5\times10^{-5}$, $n_q = 3\times10^{-3}$, $a = 1$, $b = 8$ (frequency) and $a^v = 20$, $b^v = 4$, $k_q = 5$ (voltage). The \SI{6.3}{kW} + \SI{1}{kVAr} load is connected at the bus of VSC~3 at \SI{0.5}{s} and removed at \SI{2}{s}; the simulation runs for \SI{4}{s} with a \SI{2}{\micro s} step (Figs.~\ref{fig:secPf}--\ref{fig:secQV}, Table~\ref{tab:sec}).
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.92\textwidth]{sec_P_f.png}
+\caption{Distributed secondary control: active power (top, W) and frequency (bottom, Hz). Yellow: DG1, blue: DG2, orange: DG3.}
+\label{fig:secPf}
+\end{figure}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.92\textwidth]{sec_Q_V.png}
+\caption{Distributed secondary control: reactive power (top, VAr) and $d$-axis voltage (bottom, V). Yellow: DG1, blue: DG2, orange: DG3.}
+\label{fig:secQV}
+\end{figure}
+
+\begin{table}[ht]
+\centering
+\caption{Steady state with the additional load connected.}
+\label{tab:sec}
+\small
+\begin{tabular}{@{}lll@{}}
+\toprule
+Quantity & Primary droop only & Distributed secondary control \\
+\midrule
+Frequency & \SI{49.937}{Hz} & \textbf{\SI{50.000}{Hz}} \\
+Average voltage & $\approx$ \SI{308}{V} & \textbf{$\approx$ \SI{311.1}{V}} (reference \SI{311.13}{V}) \\
+Active power per DG & $\approx$ \SI{7.9}{kW}, equal & $\approx$ \SI{8.05}{kW}, equal \\
+Reactive power per DG & $\approx$ \SI{830}{VAr}, slow to equalise & \textbf{$\approx$ \SI{850}{VAr} each}, settled in $\approx$ \SI{0.4}{s} \\
+Bus-voltage spread & $\approx$ \SI{2.5}{V} & $\approx$ \SI{2.5}{V} (loaded), $\approx$ \SI{0.35}{V} (unloaded) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{itemize}
+\item \textbf{Frequency} dips only to about \SI{49.988}{Hz} when the load connects and peaks at about \SI{50.011}{Hz} when it is removed, then returns to \SI{50.000}{Hz} within about \SI{0.5}{s}. All three units stay synchronised.
+\item \textbf{Active power} is shared equally: about \SI{5.95}{kW}, \SI{8.05}{kW} and \SI{6.0}{kW} per unit in the three intervals. It is slightly higher than with droop alone because the restored voltage makes the constant-impedance loads draw more power.
+\item \textbf{Reactive power} is shared equally, about \SI{490}{VAr}, \SI{850}{VAr} and \SI{495}{VAr} per unit, settling within about \SI{0.4}{s} after each step.
+\item \textbf{Voltage}: the bus voltages settle a few volts apart under load (about \SI{312.3}{V}, \SI{311.4}{V} and \SI{309.7}{V} for VSC~1--3, VSC~3 being at the loaded bus), so that equal reactive power flows through unequal lines. Their average is \SI{311.1}{V} under load and \SI{311.13}{V} after the load is removed.
+\end{itemize}
+
+% ------------------------------------------------------------------
+\section{Conclusions}
+\begin{enumerate}
+\item Cascaded $dq$ voltage and current control, designed by pole--zero cancellation and phase-margin shaping, gives a well-regulated grid-forming VSC.
+\item P--$f$ droop shares active power equally among identical VSCs without communication; the steady frequency offset equals $m_pP$. Q--$V$ droop sharing depends on line impedance.
+\item The droop gains trade sharing stiffness against damping; this system is well damped for $m_p = 5$--$7\times10^{-5}$ and unstable from about $9\times10^{-5}$.
+\item Distributed secondary control restores \SI{50.000}{Hz} and the average voltage while sharing both active and reactive power equally, using only neighbour-to-neighbour communication. This requires the restoration loops to act on measured quantities and the estimator, sharing and restoration loops to run at clearly separated speeds.
+\end{enumerate}
+
+\textbf{Limitations and future work.} The communication network is ideal (no delay, no packet loss) and the graph is complete. The droop-gain sweep varies $m_p$ and $n_q$ together. Future work: varying the gains separately and linking the stability limit to a small-signal eigenvalue analysis; testing the secondary layer with communication delays, a lost link and a sparse graph; and unequal converter ratings.
+
+\textbf{Files.} Both models were built in MATLAB R2025a with Simscape Electrical (Specialized Power Systems).
+\begin{itemize}
+\item \path{model/mgdc_exp3.slx} and \path{model/run_droop_gain_sweep.m}: Stages 1--3;
+\item \path{model/distributed_secondary_control.slx}: Stage 4 (runs directly; all gains are in its InitFcn).
+\end{itemize}
+
+\begin{thebibliography}{9}
+\bibitem{pogaku} N.~Pogaku, M.~Prodanovi\'c and T.~C.~Green, ``Modeling, analysis and testing of autonomous operation of an inverter-based microgrid,'' \emph{IEEE Trans. Power Electron.}, vol.~22, no.~2, pp.~613--625, 2007.
+\bibitem{guerrero} J.~M.~Guerrero, J.~C.~Vasquez, J.~Matas, L.~G.~de~Vicu\~na and M.~Castilla, ``Hierarchical control of droop-controlled AC and DC microgrids---A general approach toward standardization,'' \emph{IEEE Trans. Ind. Electron.}, vol.~58, no.~1, pp.~158--172, 2011.
+\bibitem{bidram} A.~Bidram, A.~Davoudi, F.~L.~Lewis and J.~M.~Guerrero, ``Distributed cooperative secondary control of microgrids using feedback linearization,'' \emph{IEEE Trans. Power Syst.}, vol.~28, no.~3, pp.~3462--3470, 2013.
+\bibitem{shafiee} Q.~Shafiee, J.~M.~Guerrero and J.~C.~Vasquez, ``Distributed secondary control for islanded microgrids---A novel approach,'' \emph{IEEE Trans. Power Electron.}, vol.~29, no.~2, pp.~1018--1031, 2014.
+\bibitem{simpson} J.~W.~Simpson-Porco, Q.~Shafiee, F.~D\"orfler, J.~C.~Vasquez, J.~M.~Guerrero and F.~Bullo, ``Secondary frequency and voltage control of islanded microgrids via distributed averaging,'' \emph{IEEE Trans. Ind. Electron.}, vol.~62, no.~11, pp.~7025--7038, 2015.
+\end{thebibliography}
+
+\end{document}

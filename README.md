@@ -7,7 +7,7 @@ MATLAB/Simulink (Simscape Electrical) model of an **islanded AC microgrid with t
 3. **Droop-gain stability study:** a scripted sweep of m<sub>p</sub> and n<sub>q</sub> to find where the microgrid becomes unstable.
 4. **Distributed secondary control:** a consensus-based controller, with no central controller, that restores 50 Hz and the average voltage while sharing P and Q equally.
 
-**Project page:** https://bg0710.github.io/projects/three-vsc.html
+**Project page:** https://bg0710.github.io/projects/three-vsc.html · **Technical report:** [docs/Three_VSC_Microgrid_Technical_Report.pdf](docs/Three_VSC_Microgrid_Technical_Report.pdf)
 
 ![Frequency and active power during the load step](figures/08_frequency_active_power.png)
 
@@ -33,7 +33,8 @@ Three-VSC-Microgrid-Droop-Control/
 ├── figures/                       model diagrams (01–06), droop results (07–12), secondary control (13–17)
 └── docs/
     ├── MODEL_NOTES.md             every parameter, load and logged signal in the model
-    └── Three_VSC_Microgrid_Droop_Control_Technical_Report.pdf
+    ├── Three_VSC_Microgrid_Technical_Report.pdf   full technical report (all four stages)
+    └── report_source/             LaTeX source of the report
 ```
 
 ## How to run
